@@ -1,0 +1,94 @@
+# ============================================================
+# rgallery v0.0.12 (#864, wave91 draft)
+# - Upstream image robbymilo/rgallery:v0.0.12 (Hub tag verified
+#   2026-12-17, pool 20261217bc §3: amd64 162,523,843 B
+#   sha256:9c61efea6d6a / arm64 161,193,686 B; pushed 2026-12-16).
+#   MIT (see upstream-LICENSE.txt, 1067 B, sha256 f4095a25...).
+# - Single container, one published port: the web UI (3000
+#   inside the container) at http://<NAS>:19487/. No external
+#   database: the embedded SQLite database lives in /data
+#   (upstream docker-compose mounts ./data:/data; the backup
+#   docs describe the SQLite database and litestream).
+# - Data directories (upstream docs/install/docker.md +
+#   website/content/docs/configure/_index.md, v0.0.12):
+#   --media (default ./media), --data (default ./data),
+#   --cache (default ./cache, thumbnails + transcoded video).
+#   The upstream Dockerfile (cmd/rgallery/Dockerfile) sets no
+#   WORKDIR, so the defaults resolve to /media, /data, /cache
+#   from cwd /. This draft passes the three paths explicitly
+#   as flags so the layout does not depend on cwd.
+#   TO CONFIRM at boot check: the flags are honoured and the
+#   app writes nothing outside /data and /cache (except /tmp).
+# - Media folder: mounted READ-ONLY from the app data folder
+#   (/Volume1/DockerAppData/__APP_ID__/media). The user puts
+#   photos/videos there with the NAS file manager and starts a
+#   scan from the admin page. The app never writes into the
+#   media folder (Beets-Flask #830 precedent).
+# - Auth (docs/get-started/default-account.md, v0.0.12): the
+#   default account is admin / admin. At first login the user
+#   creates their own account and the default admin account is
+#   deleted. There is NO upstream env var / flag to preset a
+#   password, and users can only be removed via the CLI
+#   (`rgallery users delete`), so no wrapper can force the
+#   change at package level — the .lang / Remarks instead state
+#   in plain words that changing the default password at first
+#   login is mandatory, and the page must never be exposed with
+#   admin/admin still in place. --disable-auth is deliberately
+#   NOT set (auth stays on). Coordinator decision: disclosure
+#   approach, no wrapper.
+# - Map / external communication: the map view uses a
+#   low-resolution OFFLINE tile server by default
+#   (docs/configure/map.md; --tile-server default
+#   "/tiles/{z}/{x}/{y}.png"), so no tile fetch leaves the NAS
+#   unless an admin sets RGALLERY_TILE_SERVER (e.g.
+#   Thunderforest, API key required). Reverse geocoding runs
+#   locally ("without external API calls", README). Telemetry /
+#   automatic update check: TO CONFIRM. No telemetry or update
+#   check was found in the reviewed docs, but a source grep of
+#   the v0.0.12 tree is still pending — do NOT claim "no
+#   telemetry" as verified until the verification worker greps
+#   it. The .lang / api_disclosure drafts say so explicitly.
+# - No HEALTHCHECK in the upstream Dockerfile and the runtime
+#   image is alpine:3.18.5 (cmd/rgallery/Dockerfile) with no
+#   wget/curl guarantee beyond busybox. The compose therefore
+#   uses a busybox wget probe of GET /healthz (200 "ok", no auth;
+#   pkg/rgallery/router.go). TO CONFIRM at boot check: wget exists
+#   in the published image and the probe exits 0 when healthy.
+#   NOTE: /dev/tcp does NOT work here — alpine has ash, not bash.
+# - No secrets are set in environment on purpose: no admin
+#   password, no tile-server API key, no resize/location
+#   service URLs (RGALLERY_RESIZE_SERVICE /
+#   RGALLERY_LOCATION_SERVICE unset; the scalable resize
+#   service is not used — single container only).
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: robbymilo/rgallery:v0.0.12
+    container_name: __APP_ID__
+    restart: unless-stopped
+    command:
+      - --media=/media
+      - --data=/data
+      - --cache=/cache
+    environment:
+      - TZ=Etc/UTC
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/media:/media:ro
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+      - /Volume1/DockerAppData/__APP_ID__/cache:/cache
+    ports:
+      - "19487:3000"
+    user: "1000:1000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 19487
+    protocol: http
